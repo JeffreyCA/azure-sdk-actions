@@ -60,14 +60,15 @@ type PullRequest struct {
 }
 
 type Repo struct {
-	Id          int    `json:"id"`
-	Name        string `json:"name"`
-	Url         string `json:"url"`
-	CommitsUrl  string `json:"commits_url"`
-	HtmlUrl     string `json:"html_url"`
-	IssuesUrl   string `json:"issues_url"`
-	PullsUrl    string `json:"pulls_url"`
-	StatusesUrl string `json:"statuses_url"`
+	Id            int    `json:"id"`
+	Name          string `json:"name"`
+	Url           string `json:"url"`
+	CommitsUrl    string `json:"commits_url"`
+	HtmlUrl       string `json:"html_url"`
+	IssuesUrl     string `json:"issues_url"`
+	PullsUrl      string `json:"pulls_url"`
+	StatusesUrl   string `json:"statuses_url"`
+	DefaultBranch string `json:"default_branch"`
 }
 
 type CheckSuites struct {
@@ -76,7 +77,7 @@ type CheckSuites struct {
 }
 
 type CheckSuite struct {
-	Id                  int                  `json:"id"`
+	Id                  int64                `json:"id"`
 	HeadBranch          string               `json:"head_branch"`
 	HeadSha             string               `json:"head_sha"`
 	Status              CheckSuiteStatus     `json:"status"`
@@ -88,7 +89,9 @@ type CheckSuite struct {
 }
 
 type App struct {
+	Id   int64  `json:"id"`
 	Name string `json:"name"`
+	Slug string `json:"slug"`
 }
 
 type Issue struct {
@@ -152,15 +155,29 @@ func (ic *IssueCommentWebhook) GetCommentsUrl() string {
 }
 
 type WorkflowRun struct {
-	HtmlUrl string `json:"html_url"`
-	HeadSha string `json:"head_sha"`
-	Event   string `json:"event"`
-	Repo    Repo   `json:"repository"`
+	Id           int64         `json:"id"`
+	HtmlUrl      string        `json:"html_url"`
+	HeadBranch   string        `json:"head_branch"`
+	HeadSha      string        `json:"head_sha"`
+	Event        string        `json:"event"`
+	WorkflowId   int64         `json:"workflow_id"`
+	RunNumber    int           `json:"run_number"`
+	RunAttempt   int           `json:"run_attempt"`
+	CheckSuiteId int64         `json:"check_suite_id"`
+	HeadRepo     Repo          `json:"head_repository"`
+	PullRequests []PullRequest `json:"pull_requests"`
+	Repo         Repo          `json:"repository"`
+}
+
+type WorkflowRuns struct {
+	Count        int           `json:"total_count"`
+	WorkflowRuns []WorkflowRun `json:"workflow_runs"`
 }
 
 type WorkflowRunWebhook struct {
 	Action      string      `json:"action"`
 	WorkflowRun WorkflowRun `json:"workflow_run"`
+	Repo        Repo        `json:"repository"`
 }
 
 func (wr *WorkflowRun) GetStatusesUrl() string {

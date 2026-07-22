@@ -14,6 +14,8 @@ const GithubTokenKey = "GITHUB_TOKEN"
 const CommitStatusContext = "https://aka.ms/azsdk/checkenforcer"
 const AzurePipelinesAppName = "Azure Pipelines"
 const GithubActionsAppName = "GitHub Actions"
+const AzurePipelinesAppSlug = "azure-pipelines"
+const GithubActionsAppSlug = "github-actions"
 
 func newPendingBody() StatusBody {
 	return StatusBody{
@@ -59,7 +61,7 @@ func main() {
 		fmt.Println(fmt.Sprintf("WARNING: environment variable '%s' is not set", GithubTokenKey))
 	}
 
-	gh, err := NewGithubClient("https://api.github.com", github_token, AzurePipelinesAppName, GithubActionsAppName)
+	gh, err := NewGithubClient("https://api.github.com", github_token, AzurePipelinesAppSlug, GithubActionsAppSlug)
 	handleError(err)
 
 	err = handleEvent(gh, payload)
@@ -215,23 +217,16 @@ func handleCheckSuite(gh *GithubClient, cs *CheckSuiteWebhook) error {
 		return nil
 	}
 
-	eventIsFromSupportedApp := false
-	for _, app := range gh.AppTargets {
-		if app == cs.CheckSuite.App.Name {
-			eventIsFromSupportedApp = true
-			break
-		}
-	}
+	eventIsFromSupportedApp := gh.IsTargetApp(cs.CheckSuite.App)
 
 	// Ignore check suite events from apps that are not in the list of apps to target. This is to avoid
 	// race conditions with Github Actions events that show up in the check suites but are not workflows
-	// we have set to trigger check enforcer via the workflow_dispatch event in the workflow yaml.
+	// we have set to trigger check enforcer via the workflow_run event in the workflow yaml.
 	//
 	// The original issue involved the Github Policy Service check suites causing us to evaluate
 	// Github Event Processor check suites before Azure Pipelines had registered any check suites.
-	// This caused us to return a success status incorrectly because we cannot differentiate
-	// Github Actions check suites intended as CI gates vs. generic runs without calling the check-runs
-	// API, which could many extra API calls per event.
+	// This caused us to return a success status incorrectly because workflow run metadata can identify
+	// superseded workflow invocations, but not whether a Github Actions workflow is intended as a CI gate.
 	if !eventIsFromSupportedApp {
 		fmt.Println("Skipping check suite evaluation for event from ignored github app", cs.CheckSuite.App.Name)
 		// A pending status is redundant with the default status, but it allows us to
@@ -256,8 +251,15 @@ func handleWorkflowRun(gh *GithubClient, webhook *WorkflowRunWebhook) error {
 	fmt.Println(fmt.Sprintf("Workflow run url: %s", workflowRun.HtmlUrl))
 	fmt.Println(fmt.Sprintf("Workflow run commit: %s", workflowRun.HeadSha))
 
-	if workflowRun.Event != "pull_request" {
-		fmt.Println(fmt.Sprintf("Check enforcer only handles workflow_run events for pull requests. Skipping event for '%s'", workflowRun.Event))
+	isPullRequestRun := len(workflowRun.PullRequests) > 0 ||
+		workflowRun.Event == "pull_request" ||
+		workflowRun.Event == "pull_request_target"
+	isDefaultBranchRun := !isPullRequestRun &&
+		webhook.Repo.DefaultBranch != "" &&
+		workflowRun.HeadBranch == webhook.Repo.DefaultBranch &&
+		(workflowRun.HeadRepo.Id == 0 || workflowRun.HeadRepo.Id == webhook.Repo.Id)
+	if isDefaultBranchRun {
+		fmt.Println(fmt.Sprintf("Skipping workflow run for default branch '%s'.", workflowRun.HeadBranch))
 		return nil
 	}
 

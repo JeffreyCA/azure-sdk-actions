@@ -5,9 +5,20 @@ on:
     types: [completed]
   issue_comment:
     types: [created]
+  # Add every GitHub Actions workflow that Check Enforcer should evaluate.
+  workflow_run:
+    types: [completed]
+    workflows: ["CI"]
+
+permissions: {}
 
 jobs:
   event-handler:
+    permissions:
+      actions: read
+      checks: read
+      pull-requests: write
+      statuses: write
     name: ${{ github.event_name }}
     runs-on: ubuntu-latest
     steps:

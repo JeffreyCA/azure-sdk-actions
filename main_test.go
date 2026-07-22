@@ -115,7 +115,7 @@ func NewCheckSuiteTestServer(
 	fn := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		response := []byte{}
 
-		if strings.Contains(checkSuite.GetCheckSuiteUrl(), req.URL.String()) && req.Method == "GET" {
+		if strings.Contains(checkSuite.GetCheckSuiteUrl(), req.URL.Path) && req.Method == "GET" {
 			assert.Contains(req.URL.Path, checkSuite.CheckSuite.HeadSha, description)
 			response = payloads.MultipleCheckSuiteResponse
 			response = []byte(strings.Replace(string(response),
@@ -217,7 +217,7 @@ func NewCommentTestServer(
 		response := []byte{}
 		if strings.Contains(issueCommentEvent.GetPullsUrl(), req.URL.String()) && req.Method == "GET" {
 			response = payloads.PullRequestResponse
-		} else if strings.Contains(pullRequestResponse.GetCheckSuiteUrl(), req.URL.String()) && req.Method == "GET" {
+		} else if strings.Contains(pullRequestResponse.GetCheckSuiteUrl(), req.URL.Path) && req.Method == "GET" {
 			response = []byte(strings.ReplaceAll(
 				string(payloads.CheckSuiteResponse),
 				`"conclusion": "neutral"`,
@@ -323,8 +323,10 @@ func NewWorkflowRunTestServer(
 	fn := http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		response := []byte{}
 
-		if strings.Contains(workflowRun.WorkflowRun.GetCheckSuiteUrl(), req.URL.String()) && req.Method == "GET" {
+		if strings.Contains(workflowRun.WorkflowRun.GetCheckSuiteUrl(), req.URL.Path) && req.Method == "GET" {
 			response = checkSuiteResponse
+		} else if strings.HasSuffix(req.URL.Path, "/actions/runs") && req.Method == "GET" {
+			response = []byte(`{"total_count":0,"workflow_runs":[]}`)
 		} else if strings.Contains(workflowRun.WorkflowRun.GetStatusesUrl(), req.URL.String()) && req.Method == "POST" {
 			assert.Contains(req.URL.Path, workflowRun.WorkflowRun.HeadSha)
 			status := getStatusBody(assert, req)
@@ -338,6 +340,22 @@ func NewWorkflowRunTestServer(
 	})
 
 	return httptest.NewServer(fn)
+}
+
+func updateWorkflowRunEvent(
+	t *testing.T,
+	payload []byte,
+	update func(*WorkflowRunWebhook),
+) []byte {
+	t.Helper()
+
+	webhook := NewWorkflowRunWebhook(payload)
+	assert.NotNil(t, webhook)
+	update(webhook)
+
+	updated, err := json.Marshal(webhook)
+	assert.NoError(t, err)
+	return updated
 }
 
 func TestWorkflowRun(t *testing.T) {
@@ -361,8 +379,37 @@ func TestWorkflowRun(t *testing.T) {
 			CommitStateSuccess, []string{"GitHub Actions", "Azure Pipelines"}},
 		{"Workflow run single pending", payloads.WorkflowRunEvent, payloads.SingleWithEmptyCheckSuiteResponse,
 			CommitStatePending, []string{"Azure Pipelines"}},
-		{"Workflow run push event",
-			[]byte(strings.ReplaceAll(string(payloads.WorkflowRunEvent), `"event": "pull_request"`, `"event": "push"`)),
+		{"Workflow run push event on pull request branch",
+			updateWorkflowRunEvent(t, payloads.WorkflowRunEvent, func(webhook *WorkflowRunWebhook) {
+				webhook.WorkflowRun.Event = "push"
+			}),
+			singleCheckSuiteResponse, CommitStateSuccess, []string{"Octocat App"}},
+		{"Pull request workflow run from branch named main",
+			updateWorkflowRunEvent(t, payloads.WorkflowRunEvent, func(webhook *WorkflowRunWebhook) {
+				webhook.WorkflowRun.HeadBranch = "main"
+			}),
+			singleCheckSuiteResponse, CommitStateSuccess, []string{"Octocat App"}},
+		{"Pull request target workflow run from branch named main",
+			updateWorkflowRunEvent(t, payloads.WorkflowRunEvent, func(webhook *WorkflowRunWebhook) {
+				webhook.WorkflowRun.Event = "pull_request_target"
+				webhook.WorkflowRun.HeadBranch = "main"
+				webhook.WorkflowRun.HeadRepo.Id = webhook.Repo.Id
+			}),
+			singleCheckSuiteResponse, CommitStateSuccess, []string{"Octocat App"}},
+		{"PR-associated check run workflow from branch named main",
+			updateWorkflowRunEvent(t, payloads.WorkflowRunEvent, func(webhook *WorkflowRunWebhook) {
+				webhook.WorkflowRun.Event = "check_run"
+				webhook.WorkflowRun.HeadBranch = "main"
+				webhook.WorkflowRun.HeadRepo.Id = webhook.Repo.Id
+				webhook.WorkflowRun.PullRequests = []PullRequest{{Number: 123}}
+			}),
+			singleCheckSuiteResponse, CommitStateSuccess, []string{"Octocat App"}},
+		{"Push workflow run on default branch",
+			updateWorkflowRunEvent(t, payloads.WorkflowRunEvent, func(webhook *WorkflowRunWebhook) {
+				webhook.WorkflowRun.Event = "push"
+				webhook.WorkflowRun.HeadBranch = webhook.Repo.DefaultBranch
+				webhook.WorkflowRun.HeadRepo.Id = webhook.Repo.Id
+			}),
 			[]byte{}, "", []string{"Octocat App"}},
 	} {
 		var postedState CommitState
